@@ -7,6 +7,60 @@ Revok uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [0.4.1] — 2026-12-22
+
+Hotfix release. Packaging and documentation only — no behavioural changes to
+scoring, the causal graph, or the proxy data path.
+
+### Fixed
+
+#### Inspector assets missing from built distributions
+- `revok/inspector/index.html` and everything under `revok/inspector/vendor/`
+  (`cytoscape.min.js`, the IBM Plex Mono / Syne `.woff2` fonts) were absent from
+  wheels and sdists: `revok/inspector/` is a plain data directory, not a package,
+  so `[tool.setuptools.packages.find]` never saw it and `revok-0.4.0-py3-none-any.whl`
+  shipped only `revok/inspector.py`. They are now declared as package-data of
+  `revok` in `pyproject.toml`, with a `MANIFEST.in` covering the sdist.
+- As a result, `pip install revok==0.4.0` produced a server that **failed to
+  start**: `build_app` registered a static route for the missing vendor
+  directory, and `aiohttp` raises `ValueError: '.../revok/inspector/vendor' does
+  not exist` — even with `inspector.enabled: false`. The static route is now
+  registered only when the directory is present, so an incomplete install
+  degrades to "no viewer" with a warning instead of a crash.
+- The Docker image (`pip install .`) picks up the same assets, since the fix is
+  in `pyproject.toml` rather than in `MANIFEST.in` alone.
+
+#### Container port mismatch
+- `Dockerfile` `EXPOSE`/`HEALTHCHECK` and `compose.yaml` used port **7771**
+  while the server's default `server.port` is **8080**, so the healthcheck could
+  never pass and the published port mapping pointed at nothing. All three now
+  use 8080, matching the README and the example config.
+
+#### README
+- Five snippets read `response.json()["confidence_status"]`, a field
+  `GET /v1/entities/{entity_key}` has never returned. They now read `score` and
+  derive `fresh`/`degraded`/`stale` from the documented thresholds; the HTTP API
+  section documents the real `EntityRecord` response shape.
+- The quick start told PyPI users to `cp config/revok.example.yaml revok.yaml`,
+  a path that does not exist without a repo checkout. It now offers a `curl` of
+  the reference config plus a minimal inline `revok.yaml`.
+- Corrected the `upstream.mem0_url` comment (the key is `upstream.url`) and the
+  stale `v0.2.0` status line.
+
+#### Project URLs
+- `[project.urls]` pointed at `github.com/robertopc1/revok`; all four now point
+  at `github.com/revok-ai/revok`, and the changelog link targets `main` rather
+  than the non-existent `master` branch.
+
+### Added
+
+- Regression tests (`tests/test_packaging.py`) covering the inspector assets
+  next to the installed package, the declared package-data globs, `build_app`
+  with the inspector enabled and disabled, and the `/inspector` +
+  `/inspector/vendor/cytoscape.min.js` routes.
+
+---
+
 ## [0.4.0] — 2026-08-25
 
 ### Added
@@ -256,6 +310,7 @@ scaffold, and the Mem0 memory adapter.
 
 ---
 
+[0.4.1]: https://github.com/revok-ai/revok/releases/tag/v0.4.1
 [0.4.0]: https://github.com/revok-ai/revok/releases/tag/v0.4.0
 [0.3.0]: https://github.com/revok-ai/revok/releases/tag/v0.3.0
 [0.2.0]: https://github.com/revok-ai/revok/releases/tag/v0.2.0

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "revok"
-version = "0.4.0"
+version = "0.4.1"
 description = "Event-driven memory validity layer for AI agents"
 readme = "README.md"
 license = { text = "AGPL-3.0-or-later" }
@@ -46,17 +46,34 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/robertopc1/revok"
-Repository = "https://github.com/robertopc1/revok"
-Issues = "https://github.com/robertopc1/revok/issues"
-Changelog = "https://github.com/robertopc1/revok/blob/master/CHANGELOG.md"
+Homepage = "https://github.com/revok-ai/revok"
+Repository = "https://github.com/revok-ai/revok"
+Issues = "https://github.com/revok-ai/revok/issues"
+Changelog = "https://github.com/revok-ai/revok/blob/main/CHANGELOG.md"
 
 [project.scripts]
 revok = "revok.__main__:main"
 
+[tool.setuptools]
+include-package-data = true
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["revok*"]
+
+# The inspector viewer ships as static assets inside the `revok` package:
+# `revok/inspector.py` is the module, and `revok/inspector/` is a plain data
+# directory next to it (deliberately not a package — it has no __init__.py and
+# would collide with the module name). Those files are therefore declared as
+# package-data of `revok` rather than picked up by packages.find. Keep this in
+# sync with the static routes registered in `revok.proxy.build_app`; without it
+# wheels ship no `/inspector` viewer and startup fails on the missing vendor dir.
+[tool.setuptools.package-data]
+revok = [
+    "inspector/index.html",
+    "inspector/vendor/*.js",
+    "inspector/vendor/fonts/*.woff2",
+]
 
 [tool.pytest.ini_options]
 timeout = 10

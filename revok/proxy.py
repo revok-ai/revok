@@ -583,13 +583,26 @@ def build_app(
     )
     app.router.add_get("/v1/inspector/graph", _handle_get_inspector_graph)
     app.router.add_get("/inspector", _handle_get_inspector_viewer)
-    app.router.add_static(
-        "/inspector/vendor",
-        path=Path(__file__).parent / "inspector" / "vendor",
-        show_index=False,
-        follow_symlinks=False,
-        append_version=False,
-    )
+    # The vendor directory ships as package-data (see pyproject.toml). Register
+    # the static route only when it is actually present: add_static raises
+    # ValueError for a missing directory, which would take down the whole server
+    # — including deployments that never enable the inspector — rather than just
+    # leaving the viewer unavailable.
+    vendor_dir = Path(__file__).parent / "inspector" / "vendor"
+    if vendor_dir.is_dir():
+        app.router.add_static(
+            "/inspector/vendor",
+            path=vendor_dir,
+            show_index=False,
+            follow_symlinks=False,
+            append_version=False,
+        )
+    else:
+        logger.warning(
+            "Inspector vendor assets missing at %s — /inspector viewer disabled. "
+            "This indicates an incomplete Revok installation.",
+            vendor_dir,
+        )
     app.router.add_post("/signals", _handle_signal)
     app.router.add_route(aiohttp.hdrs.METH_ANY, "/{path_info:.*}", _handle)
     return app
