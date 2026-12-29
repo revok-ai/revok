@@ -13,7 +13,7 @@
   <p>
     <a href="#license"><img alt="License: AGPL v3" src="https://img.shields.io/badge/License-AGPL%20v3-blue.svg" /></a>
     <img alt="Python" src="https://img.shields.io/badge/python-3.11%2B-3776AB.svg?logo=python&logoColor=white" />
-    <img alt="Status" src="https://img.shields.io/badge/status-v0.4.0-orange.svg" />
+    <img alt="Status" src="https://img.shields.io/badge/status-v0.4.1-orange.svg" />
     <img alt="Patent Pending" src="https://img.shields.io/badge/Patent-Pending-orange" />
     <img alt="Async" src="https://img.shields.io/badge/built%20with-asyncio-009688.svg" />
     <a href="#contributing"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" /></a>
@@ -96,15 +96,14 @@ memories = mem0.search(query, user_id=user_id)
 response = requests.get(
     f"http://localhost:8080/v1/entities/{entity_key}"
 )
-confidence = response.json()["score"]              # live, time-recovered
-status     = response.json()["confidence_status"]  # fresh/degraded/stale
+confidence = response.json()["score"]   # live, time-recovered: 0.0 – 1.0
 
-# Step 3 — agent decides what to do
-if status == "fresh":
+# Step 3 — agent decides what to do (bands: see "Confidence states" below)
+if confidence > 0.7:        # fresh
     answer_from_memory(memories)
-elif status == "degraded":
+elif confidence >= 0.3:     # degraded
     answer_with_caveat(memories)
-else:  # stale
+else:                       # stale
     re_verify_from_source()
 ```
 
@@ -183,11 +182,55 @@ pip install revok
 
 ### Configure
 
+If you cloned the repo, start from the annotated reference config:
+
 ```bash
 cp config/revok.example.yaml revok.yaml
-# Edit revok.yaml — point `upstream.mem0_url` at your Mem0 instance
+# Edit revok.yaml — point `upstream.url` at your Mem0 instance
 # and register the entities you want to track.
 ```
+
+If you installed from PyPI, there is no checkout to copy from. Either download
+the same reference config:
+
+```bash
+curl -fsSL -o revok.yaml \
+  https://raw.githubusercontent.com/revok-ai/revok/main/config/revok.example.yaml
+```
+
+…or write a minimal `revok.yaml` by hand — these keys are enough to start:
+
+```yaml
+server:
+  host: "127.0.0.1"
+  port: 8080
+  startup_timeout_seconds: 10.0
+
+upstream:
+  url: "http://localhost:8000"      # your Mem0 / Zep instance
+  write_methods: ["POST"]
+  write_paths: ["/v1/memories"]
+
+entity_matcher:
+  patterns:
+    - name: "subscription"
+      regex: "\\bsubscription[- ]tier\\b"
+
+scoring:
+  half_life_seconds: 86400
+  signal_strength: 0.4
+  score_cap: 1.0
+
+state_store:
+  sqlite_path: "./revok.db"
+  hot_layer_max_entries: 1000
+
+logging:
+  level: "INFO"
+  format: "%(asctime)s %(levelname)s %(name)s %(message)s"
+```
+
+See [Configuration](#configuration) for the full set of supported fields.
 
 ### Run
 
@@ -433,6 +476,25 @@ read-only API for inspecting confidence state:
 | `DELETE` | `/v1/entities/{entity_key}`   | Remove an entity record              |
 | `*`      | `/{any other path}`           | Transparently proxied to the store   |
 
+`GET /v1/entities/{entity_key}` returns the entity record — `score` is decayed
+to the moment of the request, and there is no server-side status field; derive
+the band yourself using the thresholds in [Confidence states](#confidence-states):
+
+```json
+{
+  "entity_key": "subscription-tier",
+  "score": 0.42,
+  "valid_time": 1766361600.0,
+  "transaction_time": 1766361603.5,
+  "signal_count": 3,
+  "pattern_name": "subscription",
+  "contradiction_count": 0,
+  "last_contradiction_time": null
+}
+```
+
+Unknown keys return `404` with `{"error": "not_found"}`.
+
 To attach a signal to a write, send the entity with the request header:
 
 ```http
@@ -523,12 +585,22 @@ upstream:
 from crewai_tools import tool
 import requests
 
+
+def confidence_status(score: float) -> str:
+    """Map a Revok score onto the documented fresh/degraded/stale bands."""
+    if score > 0.7:
+        return "fresh"
+    if score >= 0.3:
+        return "degraded"
+    return "stale"
+
+
 @tool("check_subscription_freshness")
 def check_subscription_freshness(entity_key: str) -> dict:
     """Check whether the agent's memory about an entity is still fresh."""
     r = requests.get(f"http://localhost:8080/v1/entities/{entity_key}")
     data = r.json()
-    return {"status": data["confidence_status"], "score": data["score"]}
+    return {"status": confidence_status(data["score"]), "score": data["score"]}
 
 # In your CrewAI Agent — just point mem0 at the proxy, no other change needed:
 # mem0 = MemoryClient(host="http://localhost:8080")  # ← was localhost:8000
@@ -545,11 +617,12 @@ import requests
 def entitlement_node(state: dict) -> dict:
     entity_key = "subscription-tier"
     r = requests.get(f"http://localhost:8080/v1/entities/{entity_key}")
-    confidence = r.json()
+    # Never signalled → no record yet → treat memory as fully fresh
+    score = r.json()["score"] if r.status_code == 200 else 1.0
 
-    if confidence["confidence_status"] == "fresh":
+    if score > 0.7:  # fresh
         return {"answer": answer_from_memory(state["memories"])}
-    elif confidence["confidence_status"] == "degraded":
+    elif score >= 0.3:  # degraded
         # trust memory but caveat the answer
         return {"answer": answer_with_caveat(state["memories"])}
     else:  # stale
@@ -576,7 +649,8 @@ requests.post("http://revok-host:8080/v1/memories", json=payload, headers=header
 
 # 3. When you need freshness, call once — zero read latency for normal memory reads
 r = requests.get("http://revok-host:8080/v1/entities/subscription-tier")
-status = r.json()["confidence_status"]  # "fresh" | "degraded" | "stale"
+score = r.json()["score"]  # 0.0 – 1.0, decayed to the moment of the request
+status = "fresh" if score > 0.7 else "degraded" if score >= 0.3 else "stale"
 ```
 
 Reads to the upstream store are forwarded unchanged by Revok — the confidence
@@ -642,4 +716,5 @@ Core mechanisms are patent pending.
 
 ## Status
 
-`v0.2.0` — Mem0 + Zep adapters. Production use at your own risk. Feedback welcome.
+`v0.4.1` — Mem0 + Zep adapters, pluggable graph backends, Inspector read API.
+Production use at your own risk. Feedback welcome.

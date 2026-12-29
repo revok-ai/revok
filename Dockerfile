@@ -38,12 +38,12 @@ USER revok
 # Config is supplied via a bind-mount or volume at runtime
 VOLUME ["/config"]
 
-EXPOSE 7771
+EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c \
         "import urllib.request, sys; \
-         r = urllib.request.urlopen('http://localhost:7771/v1/entities', timeout=4); \
+         r = urllib.request.urlopen('http://localhost:8080/v1/entities', timeout=4); \
          sys.exit(0 if r.status == 200 else 1)"
 
 CMD ["python", "-m", "revok", "--config", "/config/revok.yaml"]

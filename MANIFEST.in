@@ -1,0 +1,13 @@
+# Source-distribution contents beyond the defaults.
+#
+# `[tool.setuptools.package-data]` in pyproject.toml is what puts the inspector
+# viewer assets into built wheels (and into `pip install .`, e.g. the Docker
+# image, which has no MANIFEST.in in its build context). These recursive
+# includes make sure the same files are also present in the sdist, so a build
+# from the sdist produces an equivalent wheel.
+include revok/inspector/index.html
+recursive-include revok/inspector/vendor *.js *.woff2
+
+include LICENSE
+include CHANGELOG.md
+include config/revok.example.yaml
